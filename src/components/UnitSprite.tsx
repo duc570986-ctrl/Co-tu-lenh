@@ -312,6 +312,15 @@ export const StackedPiece: React.FC<StackedPieceProps> = ({
           STEALTH
         </span>
       )}
+
+      {!cargo && !isStunned && carrier.isHero && !carrier.isStealth && (
+        <span
+          className="absolute bottom-0.5 right-0.5 font-mono text-[9px] font-bold leading-none px-1 py-0.5 rounded-sm bg-amber-400 text-slate-950 shadow"
+          title="Quân Anh Hùng (+1 tầm & đi chéo 45°)"
+        >
+          ★
+        </span>
+      )}
     </div>
   );
 };

@@ -11,8 +11,13 @@ import {
   RIVER_ROW,
   Side,
   SkirmishOpponent,
+  STRUCTURE_META,
+  Structure,
+  StructureType,
+  HERO_BONUS_POINTS,
   TutorialStep,
   UNIT_META,
+  UNIT_POINTS,
   Unit,
   VisualEffect,
 } from './game/types';
@@ -24,11 +29,13 @@ import {
   getAaCoverageCoords,
   getAttackOptions,
   getAttackRangeCoords,
+  getBuildCoords,
   getCargo,
   getMoveOptions,
   getNfzHitsOnPath,
   getNfzSources,
   getNoFlyZones,
+  getStructureAt,
   getTerrain,
   getThreatMapForSide,
   getUnitAt,
@@ -96,6 +103,7 @@ export default function App() {
   const [mode, setMode] = useState<GameMode>('tutorial');
   const [opponent, setOpponent] = useState<SkirmishOpponent>('ai');
   const [units, setUnits] = useState<Unit[]>(() => createTutorialUnits());
+  const [structures, setStructures] = useState<Structure[]>([]);
   const [activeSide, setActiveSide] = useState<Side>('player');
   const [turnCount, setTurnCount] = useState<number>(1);
   const [apLeft, setApLeft] = useState<number>(MAX_AP_PER_TURN);
@@ -106,6 +114,7 @@ export default function App() {
   const [pendingStack, setPendingStack] = useState<PendingStack | null>(null);
   const [pendingDanger, setPendingDanger] = useState<PendingDangerMove | null>(null);
   const [unstackMode, setUnstackMode] = useState<boolean>(false);
+  const [buildMode, setBuildMode] = useState<StructureType | null>(null);
 
   const [showNfzManual, setShowNfzManual] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(false);
@@ -114,13 +123,22 @@ export default function App() {
   const [effects, setEffects] = useState<VisualEffect[]>([]);
   const [shake, setShake] = useState<boolean>(false);
   const [slowMo, setSlowMo] = useState<boolean>(false);
-  const [promoBanner, setPromoBanner] = useState<string | null>(null);
+  const [promoBanner, setPromoBanner] = useState<{
+    title: string;
+    subtitle: string;
+    isStealth: boolean;
+  } | null>(null);
   const [justPromotedId, setJustPromotedId] = useState<string | null>(null);
   const [lastAction, setLastAction] = useState<LastActionLog | null>(null);
   const [isAiThinking, setIsAiThinking] = useState<boolean>(false);
+  const [scores, setScores] = useState<{ player: number; enemy: number }>({
+    player: 0,
+    enemy: 0,
+  });
 
   const timersRef = useRef<number[]>([]);
   const effectSeq = useRef<number>(1);
+  const structSeq = useRef<number>(1);
 
   const schedule = useCallback((fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
@@ -188,32 +206,31 @@ export default function App() {
   }, [enemyNfz, showNfzManual, selectedUnit, isPreviewOnly]);
 
   const moveOptions = useMemo(() => {
-    if (!selectedUnit || pendingStack || unstackMode) return [];
-    // If active player unit has no moves/AP left, still show range preview only if enemy
+    if (!selectedUnit || pendingStack || unstackMode || buildMode) return [];
     if (
       !isPreviewOnly &&
       (selectedUnit.moveLeft <= 0 || apLeft <= 0 || selectedUnit.stunnedTurns > 0)
     ) {
       return [];
     }
-    return getMoveOptions(units, selectedUnit);
-  }, [units, selectedUnit, pendingStack, unstackMode, isPreviewOnly, apLeft]);
+    return getMoveOptions(units, selectedUnit, structures);
+  }, [units, structures, selectedUnit, pendingStack, unstackMode, buildMode, isPreviewOnly, apLeft]);
 
   const attackOptions = useMemo(() => {
-    if (!selectedUnit || pendingStack || unstackMode) return [];
+    if (!selectedUnit || pendingStack || unstackMode || buildMode) return [];
     if (
       !isPreviewOnly &&
       (selectedUnit.attackLeft <= 0 || apLeft <= 0 || selectedUnit.stunnedTurns > 0)
     ) {
       return [];
     }
-    return getAttackOptions(units, selectedUnit);
-  }, [units, selectedUnit, pendingStack, unstackMode, isPreviewOnly, apLeft]);
+    return getAttackOptions(units, selectedUnit, structures);
+  }, [units, structures, selectedUnit, pendingStack, unstackMode, buildMode, isPreviewOnly, apLeft]);
 
   const rangeCoords = useMemo(() => {
-    if (!selectedUnit || pendingStack || unstackMode) return [];
-    return getAttackRangeCoords(units, selectedUnit);
-  }, [units, selectedUnit, pendingStack, unstackMode]);
+    if (!selectedUnit || pendingStack || unstackMode || buildMode) return [];
+    return getAttackRangeCoords(units, selectedUnit, structures);
+  }, [units, structures, selectedUnit, pendingStack, unstackMode, buildMode]);
 
   const aaRadarCoords = useMemo(() => {
     if (!selectedUnit || selectedUnit.type !== 'anti_air') return [];
@@ -225,13 +242,29 @@ export default function App() {
     if (selectedUnit.type !== 'engineer') return false;
     const cargo = getCargo(units, selectedUnit.id);
     if (!cargo) return false;
-    return getUnstackCoords(units, selectedUnit).length > 0;
-  }, [selectedUnit, activeSide, units]);
+    return getUnstackCoords(units, selectedUnit, structures).length > 0;
+  }, [selectedUnit, activeSide, units, structures]);
+
+  const canOfferBuild = useMemo(() => {
+    if (!selectedUnit || selectedUnit.side !== activeSide) return false;
+    if (selectedUnit.type !== 'engineer') return false;
+    if (selectedUnit.carriedBy !== null) return false;
+    if (getCargo(units, selectedUnit.id)) return false;
+    if (selectedUnit.stunnedTurns > 0 || selectedUnit.attackLeft <= 0 || apLeft <= 0) {
+      return false;
+    }
+    return true;
+  }, [selectedUnit, activeSide, units, apLeft]);
+
+  const buildCoords = useMemo(() => {
+    if (!buildMode || !selectedUnit || !canOfferBuild) return [];
+    return getBuildCoords(units, structures, selectedUnit, buildMode);
+  }, [buildMode, selectedUnit, canOfferBuild, units, structures]);
 
   const unstackCoords = useMemo(() => {
     if (!unstackMode || !selectedUnit) return [];
-    return getUnstackCoords(units, selectedUnit);
-  }, [unstackMode, selectedUnit, units]);
+    return getUnstackCoords(units, selectedUnit, structures);
+  }, [unstackMode, selectedUnit, units, structures]);
 
   const inCheckSide: Side | null = useMemo(() => {
     if (isCommanderInCheck(units, 'enemy')) return 'enemy';
@@ -262,6 +295,7 @@ export default function App() {
       setPendingStack(null);
       setPendingDanger(null);
       setUnstackMode(false);
+      setBuildMode(null);
       if (currentSide === 'enemy') {
         setTurnCount((t) => t + 1);
       }
@@ -278,6 +312,7 @@ export default function App() {
       setUnits(
         targetMode === 'tutorial' ? createTutorialUnits() : createSkirmishUnits()
       );
+      setStructures([]);
       setActiveSide('player');
       setTurnCount(1);
       setApLeft(MAX_AP_PER_TURN);
@@ -287,6 +322,7 @@ export default function App() {
       setPendingStack(null);
       setPendingDanger(null);
       setUnstackMode(false);
+      setBuildMode(null);
       setEffects([]);
       setShake(false);
       setSlowMo(false);
@@ -294,6 +330,7 @@ export default function App() {
       setJustPromotedId(null);
       setIsAiThinking(false);
       setShowNfzManual(false);
+      setScores({ player: 0, enemy: 0 });
       setLastAction(
         targetMode === 'tutorial'
           ? { text: 'Bắt đầu kịch bản 3 lượt (7×8)', side: 'player', coord: 'D3 → D4' }
@@ -303,13 +340,42 @@ export default function App() {
     [clearTimers]
   );
 
-  const triggerStealthPromotion = useCallback(
-    (jetId: string, at: Coord, winAfter: boolean) => {
+  const addCaptureScore = useCallback(
+    (scoringSide: Side, target: Unit, lostCargo: Unit | null = null) => {
+      const pts =
+        UNIT_POINTS[target.type] +
+        (target.isHero ? HERO_BONUS_POINTS : 0) +
+        (lostCargo
+          ? UNIT_POINTS[lostCargo.type] + (lostCargo.isHero ? HERO_BONUS_POINTS : 0)
+          : 0);
+      setScores((prev) => ({
+        ...prev,
+        [scoringSide]: prev[scoringSide] + pts,
+      }));
+    },
+    []
+  );
+
+  const triggerHeroPromotion = useCallback(
+    (unit: Unit, at: Coord, winAfter: boolean) => {
+      const becomesStealth = unit.type === 'jet';
       sound.playHeroPromote();
       setSlowMo(true);
       setPhase('PROMOTING');
-      setJustPromotedId(jetId);
-      setPromoBanner('HERO PROMOTED: STEALTH');
+      setJustPromotedId(unit.id);
+      setPromoBanner(
+        becomesStealth
+          ? {
+              title: 'HERO PROMOTED: STEALTH',
+              subtitle: 'Tàng hình kích hoạt · Tầm bay 5 ô · Xuyên qua mọi NoFlyZone',
+              isStealth: true,
+            }
+          : {
+              title: `ANH HÙNG: ${UNIT_META[unit.type].nameVi.toUpperCase()}`,
+              subtitle: '+1 tầm hoạt động · Di chuyển & tấn công chéo 45°',
+              isStealth: false,
+            }
+      );
       spawnEffect({
         kind: 'hero_flash',
         to: at,
@@ -317,7 +383,15 @@ export default function App() {
       });
 
       setUnits((prev) =>
-        prev.map((u) => (u.id === jetId ? { ...u, isStealth: true } : u))
+        prev.map((u) =>
+          u.id === unit.id
+            ? {
+                ...u,
+                isHero: true,
+                isStealth: becomesStealth ? true : u.isStealth,
+              }
+            : u
+        )
       );
 
       schedule(
@@ -342,11 +416,13 @@ export default function App() {
   const executeRangedAttack = useCallback(
     (attacker: Unit, targetCol: number, targetRow: number) => {
       const target = getUnitAt(units, targetCol, targetRow);
-      if (!target) return;
+      const targetStruct = getStructureAt(structures, targetCol, targetRow);
+      if (!target && !targetStruct) return;
 
       sound.playArtilleryLaunch();
       setSelectedUnitId(null);
       setUnstackMode(false);
+      setBuildMode(null);
 
       const from = { col: attacker.col, row: attacker.row };
       const to = { col: targetCol, row: targetRow };
@@ -359,18 +435,97 @@ export default function App() {
         triggerShake();
         spawnEffect({ kind: 'explosion', to, duration: 640 });
 
+        // Case 1: Attacking an empty Wall / Bridge directly
+        if (!target && targetStruct) {
+          const newHp = targetStruct.hp - 1;
+          setStructures((prev) =>
+            newHp <= 0
+              ? prev.filter((s) => s.id !== targetStruct.id)
+              : prev.map((s) => (s.id === targetStruct.id ? { ...s, hp: newHp } : s))
+          );
+          const nextUnits = units.map((u) =>
+            u.id === attacker.id
+              ? { ...u, attackLeft: Math.max(0, u.attackLeft - 1), moveLeft: 0 }
+              : u
+          );
+          setUnits(nextUnits);
+          setApLeft(nextAp);
+          setLastAction({
+            text:
+              newHp <= 0
+                ? `${UNIT_META[attacker.type].nameVi} đánh sập ${STRUCTURE_META[targetStruct.type].nameVi}!`
+                : `${STRUCTURE_META[targetStruct.type].nameVi} trúng đạn (còn ${newHp}/${targetStruct.maxHp} HP)`,
+            side: attacker.side,
+            coord: `${formatCoord(from.col, from.row)} ⌖ ${formatCoord(to.col, to.row)}`,
+          });
+          if (mode === 'skirmish' && nextAp <= 0) {
+            endTurnForSide(attacker.side, nextUnits);
+          }
+          return;
+        }
+
+        if (!target) return;
+
+        // Case 2: Target unit sheltered inside a friendly Trench -> Trench absorbs the hit first!
+        if (targetStruct && targetStruct.type === 'trench' && targetStruct.side === target.side) {
+          const newHp = targetStruct.hp - 1;
+          setStructures((prev) =>
+            newHp <= 0
+              ? prev.filter((s) => s.id !== targetStruct.id)
+              : prev.map((s) => (s.id === targetStruct.id ? { ...s, hp: newHp } : s))
+          );
+          const nextUnits = units.map((u) =>
+            u.id === attacker.id
+              ? { ...u, attackLeft: Math.max(0, u.attackLeft - 1), moveLeft: 0 }
+              : u
+          );
+          setUnits(nextUnits);
+          setApLeft(nextAp);
+          setLastAction({
+            text:
+              newHp <= 0
+                ? `Hầm hào sụp đổ sau khi cứu ${UNIT_META[target.type].nameVi}!`
+                : `Hầm hào chắn đòn cho ${UNIT_META[target.type].nameVi} (còn ${newHp}/${targetStruct.maxHp} HP)`,
+            side: attacker.side,
+            coord: `${formatCoord(from.col, from.row)} ⌖ ${formatCoord(to.col, to.row)}`,
+          });
+          if (mode === 'skirmish' && nextAp <= 0) {
+            endTurnForSide(attacker.side, nextUnits);
+          }
+          return;
+        }
+
         const targetWasAa = target.type === 'anti_air';
         const targetWasCmd = target.type === 'commander';
 
+        const opponentSide: Side = attacker.side === 'player' ? 'enemy' : 'player';
         const { nextUnits: destroyedUnits, ejectedJet, lostCargo } =
           applyDestroyWithStackLoss(units, target);
+
+        addCaptureScore(attacker.side, target, lostCargo);
 
         const nextUnits = destroyedUnits.map((u) =>
           u.id === attacker.id
             ? { ...u, attackLeft: Math.max(0, u.attackLeft - 1), moveLeft: 0 }
             : u
         );
-        setUnits(nextUnits);
+
+        const checkAfterShot = isCommanderInCheck(nextUnits, opponentSide);
+        const shouldPromote =
+          !attacker.isHero && (checkAfterShot || targetWasCmd) && !targetWasAa;
+        const finalUnits = shouldPromote
+          ? nextUnits.map((u) =>
+              u.id === attacker.id
+                ? {
+                    ...u,
+                    isHero: true,
+                    isStealth: attacker.type === 'jet' ? true : u.isStealth,
+                  }
+                : u
+            )
+          : nextUnits;
+
+        setUnits(finalUnits);
         setApLeft(nextAp);
 
         let actionText = `${UNIT_META[attacker.type].nameVi} phá hủy ${UNIT_META[target.type].nameVi}`;
@@ -394,31 +549,56 @@ export default function App() {
         }
 
         if (targetWasCmd) {
-          schedule(() => {
-            sound.playVictory();
-            setPhase(attacker.side === 'player' ? 'VICTORY' : 'DEFEAT');
-          }, 600);
+          if (shouldPromote) {
+            triggerHeroPromotion(attacker, from, attacker.side === 'player');
+            if (attacker.side === 'enemy') {
+              schedule(() => {
+                setPhase('DEFEAT');
+              }, 1500);
+            }
+          } else {
+            schedule(() => {
+              sound.playVictory();
+              setPhase(attacker.side === 'player' ? 'VICTORY' : 'DEFEAT');
+            }, 600);
+          }
           return;
+        }
+
+        if (shouldPromote) {
+          triggerHeroPromotion(attacker, from, false);
         }
 
         if (mode === 'tutorial' && targetWasAa && tutorialStep === 'TURN2_FIRE') {
           setTurnCount(3);
           setApLeft(MAX_AP_PER_TURN);
           setTutorialStep('TURN3_SORTIE');
-          setUnits(refreshUnitsForSide(nextUnits, 'player'));
+          setUnits(refreshUnitsForSide(finalUnits, 'player'));
           schedule(() => {
-            const jet = nextUnits.find((u) => u.id === 'p-jet');
+            const jet = finalUnits.find((u) => u.id === 'p-jet');
             if (jet) setSelectedUnitId(jet.id);
           }, 550);
           return;
         }
 
         if (mode === 'skirmish' && nextAp <= 0) {
-          endTurnForSide(attacker.side, nextUnits);
+          endTurnForSide(attacker.side, finalUnits);
         }
       }, 460);
     },
-    [units, apLeft, mode, tutorialStep, spawnEffect, schedule, triggerShake, endTurnForSide]
+    [
+      units,
+      structures,
+      apLeft,
+      mode,
+      tutorialStep,
+      spawnEffect,
+      schedule,
+      triggerShake,
+      addCaptureScore,
+      triggerHeroPromotion,
+      endTurnForSide,
+    ]
   );
 
   const commitMove = useCallback(
@@ -427,7 +607,7 @@ export default function App() {
         units,
         mover.side === 'player' ? 'enemy' : 'player'
       );
-      const options = getMoveOptions(units, mover);
+      const options = getMoveOptions(units, mover, structures);
       const mv = options.find((o) => o.col === toCol && o.row === toRow);
       if (!mv) return;
 
@@ -465,6 +645,7 @@ export default function App() {
           triggerShake();
           spawnEffect({ kind: 'flak_intercept', to: hitCoord, duration: 700 });
           const remaining = units.filter((u) => u.id !== mover.id);
+          addCaptureScore(mover.side === 'player' ? 'enemy' : 'player', mover);
           setUnits(remaining);
           setApLeft(nextAp);
           setSelectedUnitId(null);
@@ -480,7 +661,7 @@ export default function App() {
         return;
       }
 
-      // Dock Jet onto friendly Warship
+      // Dock Jet onto friendly Warship (consumes both move and attack)
       if (mv.kind === 'dock' && mv.targetUnitId) {
         sound.playStack();
         const docked = units.map((u) =>
@@ -490,7 +671,8 @@ export default function App() {
                 col: toCol,
                 row: toRow,
                 carriedBy: mv.targetUnitId!,
-                moveLeft: Math.max(0, u.moveLeft - 1),
+                moveLeft: 0,
+                attackLeft: 0,
               }
             : u
         );
@@ -552,24 +734,68 @@ export default function App() {
           to: { col: toCol, row: toRow },
           duration: 520,
         });
+        // Friendly trench protects defender against melee/jet capture once
+        const defenderStruct = getStructureAt(structures, toCol, toRow);
+        if (
+          defenderStruct &&
+          defenderStruct.type === 'trench' &&
+          defenderStruct.side === capturedTarget.side
+        ) {
+          const newHp = defenderStruct.hp - 1;
+          setStructures((prev) =>
+            newHp <= 0
+              ? prev.filter((s) => s.id !== defenderStruct.id)
+              : prev.map((s) => (s.id === defenderStruct.id ? { ...s, hp: newHp } : s))
+          );
+          const exhaustedUnits = units.map((u) =>
+            u.id === mover.id
+              ? { ...u, moveLeft: Math.max(0, u.moveLeft - 1), attackLeft: 0 }
+              : u
+          );
+          setUnits(exhaustedUnits);
+          setApLeft(nextAp);
+          setSelectedUnitId(null);
+          setLastAction({
+            text:
+              newHp <= 0
+                ? `Hầm hào sụp đổ khi cản ${UNIT_META[mover.type].nameVi}!`
+                : `Hầm hào chắn đòn cho ${UNIT_META[capturedTarget.type].nameVi} (còn ${newHp}/${defenderStruct.maxHp} HP)`,
+            side: mover.side,
+            coord: formatCoord(toCol, toRow),
+          });
+          if (mode === 'skirmish' && nextAp <= 0) {
+            endTurnForSide(mover.side, exhaustedUnits);
+          }
+          return;
+        }
         const res = applyDestroyWithStackLoss(units, capturedTarget);
         workingUnits = res.nextUnits;
         ejectedJet = res.ejectedJet;
         lostCargo = res.lostCargo;
+        addCaptureScore(mover.side, capturedTarget, lostCargo);
       }
 
       const nextUnits = workingUnits.map((u) => {
         if (u.id === mover.id) {
+          // Strict 1 action per unit per turn: moving consumes attackLeft as well
           return {
             ...u,
             col: toCol,
             row: toRow,
             carriedBy: null,
-            moveLeft: Math.max(0, u.moveLeft - 1),
+            moveLeft: 0,
+            attackLeft: 0,
           };
         }
         if (cargo && u.id === cargo.id) {
-          return { ...u, col: toCol, row: toRow };
+          // Embarked cargo (e.g. Jet on moving Warship) cannot slingshot off in the same turn
+          return {
+            ...u,
+            col: toCol,
+            row: toRow,
+            moveLeft: 0,
+            attackLeft: 0,
+          };
         }
         return u;
       });
@@ -618,23 +844,37 @@ export default function App() {
         return;
       }
 
-      // Hero Promotion! Jet gives Check (or captures Enemy Commander)
-      if (mover.type === 'jet' && !mover.isStealth && (mv.givesCheck || !enemyCmdAlive)) {
-        const winMatch = mode === 'tutorial' || !enemyCmdAlive;
+      // Hero Promotion! ANY unit giving direct Check (or capturing Enemy Commander) becomes a Hero
+      // (Jets additionally become Stealth Jets ignoring all NoFlyZones)
+      const opponentSide: Side = mover.side === 'player' ? 'enemy' : 'player';
+      const checkAfterMove =
+        mv.givesCheck || isCommanderInCheck(nextUnits, opponentSide);
+      if (!mover.isHero && (checkAfterMove || !enemyCmdAlive)) {
+        const promotedUnits = nextUnits.map((u) =>
+          u.id === mover.id
+            ? {
+                ...u,
+                isHero: true,
+                isStealth: mover.type === 'jet' ? true : u.isStealth,
+              }
+            : u
+        );
+        const winMatch =
+          (mode === 'tutorial' && mover.type === 'jet') || !enemyCmdAlive;
         if (winMatch && mover.side === 'player') {
-          triggerStealthPromotion(mover.id, { col: toCol, row: toRow }, true);
+          triggerHeroPromotion(mover, { col: toCol, row: toRow }, true);
           return;
         }
         if (winMatch && mover.side === 'enemy') {
-          triggerStealthPromotion(mover.id, { col: toCol, row: toRow }, false);
+          triggerHeroPromotion(mover, { col: toCol, row: toRow }, false);
           schedule(() => {
             setPhase('DEFEAT');
           }, 1500);
           return;
         }
-        triggerStealthPromotion(mover.id, { col: toCol, row: toRow }, false);
-        if (nextAp <= 0) {
-          endTurnForSide(mover.side, nextUnits);
+        triggerHeroPromotion(mover, { col: toCol, row: toRow }, false);
+        if (mode === 'skirmish' && nextAp <= 0) {
+          endTurnForSide(mover.side, promotedUnits);
         }
         return;
       }
@@ -651,13 +891,15 @@ export default function App() {
     },
     [
       units,
+      structures,
       apLeft,
       mode,
       tutorialStep,
       spawnEffect,
       schedule,
       triggerShake,
-      triggerStealthPromotion,
+      addCaptureScore,
+      triggerHeroPromotion,
       endTurnForSide,
     ]
   );
@@ -684,8 +926,9 @@ export default function App() {
           col: pendingStack.col,
           row: pendingStack.row,
           carriedBy: null,
-          // Keep Engineer ready to carry across river on Tutorial Turn 1
-          moveLeft: mode === 'tutorial' && tutorialStep === 'TURN1_STACK' ? 1 : Math.max(0, u.moveLeft - 1),
+          // Tutorial Turn 1 lets the combined pair immediately cross the river
+          moveLeft: mode === 'tutorial' && tutorialStep === 'TURN1_STACK' ? 1 : 0,
+          attackLeft: 0,
         };
       }
       if (u.id === cargo.id) {
@@ -694,6 +937,8 @@ export default function App() {
           col: pendingStack.col,
           row: pendingStack.row,
           carriedBy: engineer.id,
+          moveLeft: 0,
+          attackLeft: 0,
         };
       }
       return u;
@@ -727,10 +972,58 @@ export default function App() {
         setPendingStack(null);
       }
 
+      // 0. Handle Engineer Fortification Build / Repair (1 AP)
+      if (buildMode && selectedUnit && selectedUnit.type === 'engineer') {
+        const valid = getBuildCoords(units, structures, selectedUnit, buildMode).some(
+          (c) => c.col === col && c.row === row
+        );
+        if (valid) {
+          sound.playBuild();
+          const existing = getStructureAt(structures, col, row);
+          if (existing && existing.type === buildMode && existing.side === activeSide) {
+            setStructures((prev) =>
+              prev.map((s) => (s.id === existing.id ? { ...s, hp: s.maxHp } : s))
+            );
+          } else {
+            const newStruct: Structure = {
+              id: `st-${structSeq.current++}`,
+              type: buildMode,
+              side: activeSide,
+              col,
+              row,
+              hp: STRUCTURE_META[buildMode].maxHp,
+              maxHp: STRUCTURE_META[buildMode].maxHp,
+            };
+            setStructures((prev) => [...prev, newStruct]);
+          }
+          const nextAp = Math.max(0, apLeft - 1);
+          const nextUnits = units.map((u) =>
+            u.id === selectedUnit.id
+              ? { ...u, attackLeft: 0, moveLeft: 0 }
+              : u
+          );
+          setUnits(nextUnits);
+          setApLeft(nextAp);
+          setLastAction({
+            text: existing
+              ? `Sửa chữa ${STRUCTURE_META[buildMode].nameVi}`
+              : `Xây ${STRUCTURE_META[buildMode].nameVi} (1 AP)`,
+            side: activeSide,
+            coord: formatCoord(col, row),
+          });
+          setBuildMode(null);
+          if (mode === 'skirmish' && nextAp <= 0) {
+            endTurnForSide(activeSide, nextUnits);
+          }
+          return;
+        }
+        setBuildMode(null);
+      }
+
       // 1. Handle UNSTACK (0 AP when standing still!)
       if (unstackMode && selectedUnit && selectedUnit.type === 'engineer') {
         const cargo = getCargo(units, selectedUnit.id);
-        const valid = getUnstackCoords(units, selectedUnit).some(
+        const valid = getUnstackCoords(units, selectedUnit, structures).some(
           (c) => c.col === col && c.row === row
         );
         if (valid && cargo) {
@@ -810,20 +1103,25 @@ export default function App() {
           setSelectedUnitId(clickedCarrier.id);
         }
         setUnstackMode(false);
+        setBuildMode(null);
         return;
       }
 
       setSelectedUnitId(null);
       setUnstackMode(false);
+      setBuildMode(null);
     },
     [
       phase,
       isAiThinking,
       pendingStack,
+      buildMode,
       unstackMode,
       selectedUnit,
       units,
+      structures,
       activeSide,
+      apLeft,
       mode,
       tutorialStep,
       attackOptions,
@@ -831,10 +1129,11 @@ export default function App() {
       selectedUnitId,
       executeRangedAttack,
       commitMove,
+      endTurnForSide,
     ]
   );
 
-  // Skirmish AI Turn Loop (executes 1 action per tick until AP spent or no moves left)
+  // Skirmish AI Turn Loop (executes 1 action per beat until AP spent or no legal actions remain)
   useEffect(() => {
     if (
       phase !== 'PLAYING' ||
@@ -843,30 +1142,30 @@ export default function App() {
       activeSide !== 'enemy' ||
       pendingDanger
     ) {
+      setIsAiThinking(false);
       return;
     }
 
-    setIsAiThinking(true);
-    const id = schedule(() => {
-      if (apLeft <= 0) {
-        setIsAiThinking(false);
-        endTurnForSide('enemy');
-        return;
-      }
-      // Filter enemy units that actually have moveLeft or attackLeft > 0 and aren't stunned
-      const eligibleUnits = units.filter((u) => {
-        if (u.side !== 'enemy') return true;
-        if (u.stunnedTurns > 0) return false;
-        return u.moveLeft > 0 || u.attackLeft > 0;
-      });
-      const action = pickAiAction(eligibleUnits, 'enemy');
+    if (apLeft <= 0) {
       setIsAiThinking(false);
+      endTurnForSide('enemy');
+      return;
+    }
+
+    let cancelled = false;
+    setIsAiThinking(true);
+
+    const timerId = window.setTimeout(() => {
+      if (cancelled) return;
+      const action = pickAiAction(units, 'enemy', structures);
       if (!action) {
+        setIsAiThinking(false);
         endTurnForSide('enemy');
         return;
       }
       const actor = units.find((u) => u.id === action.unitId);
       if (!actor || actor.stunnedTurns > 0) {
+        setIsAiThinking(false);
         endTurnForSide('enemy');
         return;
       }
@@ -875,13 +1174,14 @@ export default function App() {
       } else if (action.kind === 'move' && actor.moveLeft > 0) {
         commitMove(actor, action.col, action.row, true);
       } else {
+        setIsAiThinking(false);
         endTurnForSide('enemy');
       }
-    }, 640);
+    }, 620);
 
     return () => {
-      window.clearTimeout(id);
-      setIsAiThinking(false);
+      cancelled = true;
+      window.clearTimeout(timerId);
     };
   }, [
     phase,
@@ -890,8 +1190,8 @@ export default function App() {
     activeSide,
     apLeft,
     units,
+    structures,
     pendingDanger,
-    schedule,
     executeRangedAttack,
     commitMove,
     endTurnForSide,
@@ -904,6 +1204,7 @@ export default function App() {
         setPendingStack(null);
         setPendingDanger(null);
         setUnstackMode(false);
+        setBuildMode(null);
         setShowRules(false);
       } else if (e.key.toLowerCase() === 'r' && phase !== 'TITLE') {
         resetGame(mode, 'PLAYING');
@@ -996,6 +1297,7 @@ export default function App() {
         <div className="flex-1 w-full flex flex-col items-center">
           <TacticalBoard
             units={units}
+            structures={structures}
             activeSide={activeSide}
             selectedUnit={selectedUnit}
             isPreviewOnly={isPreviewOnly}
@@ -1011,6 +1313,9 @@ export default function App() {
             unstackMode={unstackMode}
             unstackCoords={unstackCoords}
             canOfferUnstack={canOfferUnstack}
+            buildMode={buildMode}
+            buildCoords={buildCoords}
+            canOfferBuild={canOfferBuild}
             effects={effects}
             shake={shake}
             slowMo={slowMo}
@@ -1023,10 +1328,17 @@ export default function App() {
             onCancelStack={() => setPendingStack(null)}
             onStartUnstack={() => {
               sound.playSelect();
+              setBuildMode(null);
               setUnstackMode(true);
+            }}
+            onSelectBuildMode={(type) => {
+              sound.playSelect();
+              setUnstackMode(false);
+              setBuildMode(type);
             }}
             onSwitchSubUnit={(unitId) => {
               sound.playSelect();
+              setBuildMode(null);
               setSelectedUnitId(unitId);
             }}
           />
@@ -1048,9 +1360,18 @@ export default function App() {
           isAiThinking={isAiThinking}
           apLeft={apLeft}
           maxAp={MAX_AP_PER_TURN}
+          scores={scores}
           threatMap={threatMap}
+          buildMode={buildMode}
+          canOfferBuild={canOfferBuild}
+          onSelectBuildMode={(type) => {
+            sound.playSelect();
+            setUnstackMode(false);
+            setBuildMode(type);
+          }}
           onSelectUnit={(id) => {
             sound.playSelect();
+            setBuildMode(null);
             setSelectedUnitId(id);
           }}
           onEndTurn={() => endTurnForSide(activeSide)}
@@ -1064,12 +1385,22 @@ export default function App() {
 
       {promoBanner && (
         <div className="pointer-events-none fixed inset-x-0 top-1/2 -translate-y-1/2 z-40 flex items-center justify-center px-4">
-          <div className="banner-sweep px-8 py-4 rounded-xl bg-slate-950/92 border-y-2 border-cyan-400 shadow-[0_0_50px_rgba(34,211,238,0.45)] text-center">
-            <div className="font-display text-4xl sm:text-5xl font-bold tracking-wider text-cyan-300">
-              {promoBanner}
+          <div
+            className={`banner-sweep px-8 py-4 rounded-xl bg-slate-950/92 border-y-2 text-center ${
+              promoBanner.isStealth
+                ? 'border-cyan-400 shadow-[0_0_50px_rgba(34,211,238,0.45)]'
+                : 'border-amber-400 shadow-[0_0_50px_rgba(251,191,36,0.4)]'
+            }`}
+          >
+            <div
+              className={`font-display text-4xl sm:text-5xl font-bold tracking-wider ${
+                promoBanner.isStealth ? 'text-cyan-300' : 'text-amber-300'
+              }`}
+            >
+              {promoBanner.title}
             </div>
             <div className="mt-1 text-xs font-mono text-sky-100">
-              Tàng hình kích hoạt · Xuyên qua mọi NoFlyZone
+              {promoBanner.subtitle}
             </div>
           </div>
         </div>
@@ -1087,6 +1418,7 @@ export default function App() {
         <VictoryModal
           mode={mode}
           victory={phase === 'VICTORY'}
+          scores={scores}
           onPlaySkirmish={() => resetGame('skirmish', 'PLAYING')}
           onReplay={() => resetGame(mode, 'PLAYING')}
         />

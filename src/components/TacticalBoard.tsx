@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Crosshair, AlertTriangle, Waves, Anchor, ShieldAlert, Layers, ArrowDownFromLine, Plane } from 'lucide-react';
+import { Crosshair, AlertTriangle, Waves, Anchor, ShieldAlert, Layers, ArrowDownFromLine, Plane, Hammer } from 'lucide-react';
 import {
   AttackOption,
   BOARD_COLS,
@@ -11,6 +11,9 @@ import {
   RIVER_ROW,
   SEA_COL,
   Side,
+  STRUCTURE_META,
+  Structure,
+  StructureType,
   TutorialStep,
   Unit,
   VisualEffect,
@@ -19,14 +22,17 @@ import {
   coordKey,
   getAttackersOfSimulatedTile,
   getCargo,
+  getStructureAt,
   getTerrain,
   getUnitAt,
 } from '../game/rules';
 import { UNIT_META } from '../game/types';
 import { StackedPiece } from './UnitSprite';
+import { StructureLayer } from './StructureSprite';
 
 interface TacticalBoardProps {
   units: Unit[];
+  structures: Structure[];
   activeSide: Side;
   selectedUnit: Unit | null;
   isPreviewOnly: boolean;
@@ -42,6 +48,9 @@ interface TacticalBoardProps {
   unstackMode: boolean;
   unstackCoords: Coord[];
   canOfferUnstack: boolean;
+  buildMode: StructureType | null;
+  buildCoords: Coord[];
+  canOfferBuild: boolean;
   effects: VisualEffect[];
   shake: boolean;
   slowMo: boolean;
@@ -53,11 +62,13 @@ interface TacticalBoardProps {
   onConfirmStack: () => void;
   onCancelStack: () => void;
   onStartUnstack: () => void;
+  onSelectBuildMode: (type: StructureType | null) => void;
   onSwitchSubUnit: (unitId: string) => void;
 }
 
 export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   units,
+  structures,
   activeSide,
   selectedUnit,
   isPreviewOnly,
@@ -73,6 +84,9 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   unstackMode,
   unstackCoords,
   canOfferUnstack,
+  buildMode,
+  buildCoords,
+  canOfferBuild,
   effects,
   shake,
   slowMo,
@@ -84,6 +98,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   onConfirmStack,
   onCancelStack,
   onStartUnstack,
+  onSelectBuildMode,
   onSwitchSubUnit,
 }) => {
   const moveMap = useMemo(() => {
@@ -109,6 +124,10 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   const unstackSet = useMemo(() => {
     return new Set(unstackCoords.map((c) => coordKey(c.col, c.row)));
   }, [unstackCoords]);
+
+  const buildSet = useMemo(() => {
+    return new Set(buildCoords.map((c) => coordKey(c.col, c.row)));
+  }, [buildCoords]);
 
   // Trajectory preview for selected Jet or Artillery hovering a valid tile
   const hoveredMove =
@@ -317,6 +336,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                 const terrain = getTerrain(col, row);
                 const carrier = getUnitAt(units, col, row);
                 const cargo = carrier ? getCargo(units, carrier.id) : undefined;
+                const structure = getStructureAt(structures, col, row);
+                const isBuildTarget = Boolean(buildMode && buildSet.has(key));
                 const moveOpt = moveMap.get(key);
                 const atkOpt = attackMap.get(key);
                 const isInRange =
@@ -454,6 +475,16 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                     {/* Tutorial Recommended Hint Ring */}
                     {isHinted && !isSelectedTile && (
                       <div className="pointer-events-none absolute inset-1 rounded-md border-2 border-dashed border-amber-300/90 z-10 target-bob" />
+                    )}
+
+                    {/* Fortification Structure Layer (Trench / Wall / Pontoon Bridge) */}
+                    {structure && <StructureLayer structure={structure} />}
+
+                    {/* Build Target Highlight when Engineer is constructing */}
+                    {isBuildTarget && (
+                      <div className="pointer-events-none absolute inset-1 rounded-md bg-emerald-400/28 border-2 border-emerald-300 z-20 flex items-center justify-center shadow-[inset_0_0_12px_rgba(52,211,153,0.45)]">
+                        <Hammer className="w-5 h-5 text-emerald-100 target-bob" strokeWidth={2.2} />
+                      </div>
                     )}
 
                     {/* Unstack landing highlights */}
@@ -941,6 +972,51 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                   <ArrowDownFromLine className="w-3.5 h-3.5" />
                   <span>UNSTACK</span>
                 </button>
+              </div>
+            )}
+
+            {/* Floating Engineer [XÂY] Quick-Build Toolbar */}
+            {!pendingStack && canOfferBuild && !canOfferUnstack && selectedUnit && selectedUnit.side === activeSide && !unstackMode && (
+              <div
+                className="absolute z-40 flex items-center gap-1 p-1 rounded-lg bg-slate-950/95 border border-emerald-400/75 shadow-[0_8px_24px_rgba(0,0,0,0.8)]"
+                style={{
+                  left: `${Math.min(Math.max((selectedUnit.col + 0.5) * (100 / BOARD_COLS), 28), 72)}%`,
+                  top: `${Math.max((selectedUnit.row + 0.5) * (100 / BOARD_ROWS) - 8, 8)}%`,
+                  transform: 'translate(-50%, -100%)',
+                }}
+              >
+                {(['trench', 'wall', 'bridge'] as StructureType[]).map((st) => {
+                  const active = buildMode === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectBuildMode(active ? null : st);
+                      }}
+                      className={`px-2 py-1 rounded text-[10px] font-mono font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-emerald-400 text-slate-950'
+                          : 'text-emerald-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {STRUCTURE_META[st].shortVi}
+                    </button>
+                  );
+                })}
+                {buildMode && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectBuildMode(null);
+                    }}
+                    className="px-1.5 py-1 rounded text-[10px] font-mono text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
               </div>
             )}
 

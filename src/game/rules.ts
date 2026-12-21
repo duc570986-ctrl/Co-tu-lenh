@@ -8,6 +8,8 @@ import {
   RIVER_ROW,
   SEA_COL,
   Side,
+  Structure,
+  StructureType,
   TerrainType,
   TutorialStep,
   Unit,
@@ -47,6 +49,7 @@ function makeUnit(
     row,
     carriedBy,
     isStealth: false,
+    isHero: false,
     moveLeft: 1,
     attackLeft: 1,
     stunnedTurns: 0,
@@ -128,6 +131,96 @@ export function getCargo(units: Unit[], carrierId: string): Unit | undefined {
 
 export function getUnitAt(units: Unit[], col: number, row: number): Unit | undefined {
   return units.find((u) => u.carriedBy === null && u.col === col && u.row === row);
+}
+
+export function getStructureAt(
+  structures: Structure[],
+  col: number,
+  row: number
+): Structure | undefined {
+  return structures.find((s) => s.col === col && s.row === row);
+}
+
+export function hasWallAt(structures: Structure[], col: number, row: number): boolean {
+  return structures.some((s) => s.type === 'wall' && s.col === col && s.row === row);
+}
+
+export function hasBridgeAt(structures: Structure[], col: number, row: number): boolean {
+  return structures.some((s) => s.type === 'bridge' && s.col === col && s.row === row);
+}
+
+/**
+ * Returns valid tiles where `engineer` can construct or repair the given `structureType`:
+ * - trench: engineer's own tile or adjacent Land tile (no wall there)
+ * - wall: adjacent empty Land tile (no unit, or repair existing friendly wall)
+ * - bridge: adjacent DEEP_WATER tile (no enemy wall, or repair existing friendly bridge)
+ */
+export function getBuildCoords(
+  units: Unit[],
+  structures: Structure[],
+  engineer: Unit,
+  structureType: StructureType
+): Coord[] {
+  if (engineer.type !== 'engineer' || engineer.carriedBy !== null) return [];
+  const ortho: Coord[] = [
+    { col: 1, row: 0 },
+    { col: -1, row: 0 },
+    { col: 0, row: 1 },
+    { col: 0, row: -1 },
+  ];
+  const results: Coord[] = [];
+
+  if (structureType === 'trench') {
+    const candidates = [
+      { col: engineer.col, row: engineer.row },
+      ...ortho.map((d) => ({ col: engineer.col + d.col, row: engineer.row + d.row })),
+    ];
+    for (const c of candidates) {
+      if (!isInBounds(c.col, c.row) || getTerrain(c.col, c.row) !== 'land') continue;
+      const existing = getStructureAt(structures, c.col, c.row);
+      if (existing) {
+        if (existing.type === 'trench' && existing.side === engineer.side && existing.hp < existing.maxHp) {
+          results.push(c);
+        }
+        continue;
+      }
+      const occ = getUnitAt(units, c.col, c.row);
+      if (occ && occ.side !== engineer.side) continue;
+      results.push(c);
+    }
+  } else if (structureType === 'wall') {
+    for (const d of ortho) {
+      const nc = engineer.col + d.col;
+      const nr = engineer.row + d.row;
+      if (!isInBounds(nc, nr) || getTerrain(nc, nr) !== 'land') continue;
+      const existing = getStructureAt(structures, nc, nr);
+      if (existing) {
+        if (existing.type === 'wall' && existing.side === engineer.side && existing.hp < existing.maxHp) {
+          results.push({ col: nc, row: nr });
+        }
+        continue;
+      }
+      if (!getUnitAt(units, nc, nr)) {
+        results.push({ col: nc, row: nr });
+      }
+    }
+  } else if (structureType === 'bridge') {
+    for (const d of ortho) {
+      const nc = engineer.col + d.col;
+      const nr = engineer.row + d.row;
+      if (!isInBounds(nc, nr) || getTerrain(nc, nr) !== 'river') continue;
+      const existing = getStructureAt(structures, nc, nr);
+      if (existing) {
+        if (existing.type === 'bridge' && existing.side === engineer.side && existing.hp < existing.maxHp) {
+          results.push({ col: nc, row: nr });
+        }
+        continue;
+      }
+      results.push({ col: nc, row: nr });
+    }
+  }
+
+  return results;
 }
 
 export function canEngineerCarry(cargoType: Unit['type']): boolean {
@@ -256,14 +349,15 @@ export function firstNfzHit(path: Coord[], nfz: Set<string>): Coord | null {
 }
 
 /**
- * Counts how many low obstacles (other ground/sea carrier units) sit strictly
+ * Counts how many low obstacles (units OR fortified walls) sit strictly
  * between `from` and `to` along an orthogonal line.
  * Artillery may shoot over AT MOST 1 low obstacle!
  */
 export function countIntermediateObstacles(
   units: Unit[],
   from: Coord,
-  to: Coord
+  to: Coord,
+  structures: Structure[] = []
 ): number {
   const dc = Math.sign(to.col - from.col);
   const dr = Math.sign(to.row - from.row);
@@ -272,7 +366,7 @@ export function countIntermediateObstacles(
   for (let i = 1; i < steps; i++) {
     const nc = from.col + dc * i;
     const nr = from.row + dr * i;
-    if (getUnitAt(units, nc, nr)) {
+    if (getUnitAt(units, nc, nr) || hasWallAt(structures, nc, nr)) {
       count++;
     }
   }
@@ -283,7 +377,11 @@ export function countIntermediateObstacles(
  * Returns ALL tiles within a unit's weapon / attack range from its current position
  * (including empty tiles) for interactive range simulation.
  */
-export function getAttackRangeCoords(units: Unit[], unit: Unit): Coord[] {
+export function getAttackRangeCoords(
+  units: Unit[],
+  unit: Unit,
+  structures: Structure[] = []
+): Coord[] {
   if (unit.type === 'anti_air') {
     return getAaCoverageCoords(unit);
   }
@@ -308,38 +406,51 @@ export function getAttackRangeCoords(units: Unit[], unit: Unit): Coord[] {
   const coords: Coord[] = [];
   const from = { col: unit.col, row: unit.row };
 
+  const dirs = unit.isHero ? allDirs : ortho;
+  const heroBonus = unit.isHero ? 1 : 0;
+
   if (unit.type === 'commander') {
-    for (const d of ortho) {
-      const nc = unit.col + d.col;
-      const nr = unit.row + d.row;
-      if (isInBounds(nc, nr) && getTerrain(nc, nr) === 'land') {
-        coords.push({ col: nc, row: nr });
+    const maxDist = 1 + heroBonus;
+    for (const d of dirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
+        const nc = unit.col + d.col * dist;
+        const nr = unit.row + d.row * dist;
+        if (!isInBounds(nc, nr) || getTerrain(nc, nr) === 'sea') break;
+        if (getTerrain(nc, nr) === 'land' || hasBridgeAt(structures, nc, nr)) {
+          coords.push({ col: nc, row: nr });
+        } else {
+          break;
+        }
       }
     }
   } else if (unit.type === 'engineer') {
-    for (const d of ortho) {
-      const nc = unit.col + d.col;
-      const nr = unit.row + d.row;
-      if (isInBounds(nc, nr) && getTerrain(nc, nr) !== 'sea') {
+    const maxDist = 1 + heroBonus;
+    for (const d of dirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
+        const nc = unit.col + d.col * dist;
+        const nr = unit.row + d.row * dist;
+        if (!isInBounds(nc, nr) || getTerrain(nc, nr) === 'sea') break;
         coords.push({ col: nc, row: nr });
       }
     }
   } else if (unit.type === 'artillery') {
-    // Range 2-4 orthogonal, fires over at most 1 low obstacle
-    for (const d of ortho) {
-      for (let dist = 2; dist <= 4; dist++) {
+    // Range 2-4 (Hero: 2-5 + diagonal 45 deg), fires over at most 1 low obstacle (unit or wall)
+    const maxDist = 4 + heroBonus;
+    for (const d of dirs) {
+      for (let dist = 2; dist <= maxDist; dist++) {
         const nc = unit.col + d.col * dist;
         const nr = unit.row + d.row * dist;
         if (!isInBounds(nc, nr)) break;
-        if (countIntermediateObstacles(units, from, { col: nc, row: nr }) <= 1) {
+        if (countIntermediateObstacles(units, from, { col: nc, row: nr }, structures) <= 1) {
           coords.push({ col: nc, row: nr });
         }
       }
     }
   } else if (unit.type === 'warship') {
-    // Range 1-3 orthogonal onto coast/sea
-    for (const d of ortho) {
-      for (let dist = 1; dist <= 3; dist++) {
+    // Range 1-3 (Hero: 1-4 + diagonal 45 deg)
+    const maxDist = 3 + heroBonus;
+    for (const d of dirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
         const nc = unit.col + d.col * dist;
         const nr = unit.row + d.row * dist;
         if (!isInBounds(nc, nr)) break;
@@ -347,8 +458,9 @@ export function getAttackRangeCoords(units: Unit[], unit: Unit): Coord[] {
       }
     }
   } else if (unit.type === 'jet') {
+    const maxDist = 4 + heroBonus;
     for (const d of allDirs) {
-      for (let dist = 1; dist <= 4; dist++) {
+      for (let dist = 1; dist <= maxDist; dist++) {
         const nc = unit.col + d.col * dist;
         const nr = unit.row + d.row * dist;
         if (!isInBounds(nc, nr)) break;
@@ -464,7 +576,11 @@ export function simulateMoveChecksEnemy(
   return threats.some((t) => t.col === enemyCmd.col && t.row === enemyCmd.row);
 }
 
-export function getMoveOptions(units: Unit[], unit: Unit): MoveOption[] {
+export function getMoveOptions(
+  units: Unit[],
+  unit: Unit,
+  structures: Structure[] = []
+): MoveOption[] {
   const options: MoveOption[] = [];
   const enemySide: Side = unit.side === 'player' ? 'enemy' : 'player';
   const enemyNfz = getNoFlyZones(units, enemySide);
@@ -491,55 +607,20 @@ export function getMoveOptions(units: Unit[], unit: Unit): MoveOption[] {
 
   const from: Coord = { col: unit.col, row: unit.row };
 
+  const heroBonus = unit.isHero ? 1 : 0;
+  const moveDirs = unit.isHero ? allDirs : ortho;
+
   if (unit.type === 'commander') {
-    // Commander: strictly 1 tile (4 orthogonal directions), Land only
-    for (const d of ortho) {
-      const nc = unit.col + d.col;
-      const nr = unit.row + d.row;
-      if (!isInBounds(nc, nr) || getTerrain(nc, nr) !== 'land') continue;
-      const occupant = getUnitAt(units, nc, nr);
-      const path = [{ col: nc, row: nr }];
-      if (!occupant) {
-        options.push({
-          col: nc,
-          row: nr,
-          kind: 'move',
-          path,
-          hitsNfz: false,
-          givesCheck: simulateMoveChecksEnemy(units, unit, nc, nr),
-        });
-      } else if (occupant.side !== unit.side) {
-        options.push({
-          col: nc,
-          row: nr,
-          kind: 'capture',
-          targetUnitId: occupant.id,
-          path,
-          hitsNfz: false,
-          givesCheck: simulateMoveChecksEnemy(units, unit, nc, nr),
-        });
-      } else if (
-        occupant.type === 'engineer' &&
-        !getCargo(units, occupant.id)
-      ) {
-        options.push({
-          col: nc,
-          row: nr,
-          kind: 'stack',
-          targetUnitId: occupant.id,
-          path,
-          hitsNfz: false,
-          givesCheck: false,
-        });
-      }
-    }
-  } else if (unit.type === 'engineer') {
-    // Engineer: 1-2 tiles (4 directions), crosses DEEP_WATER, carries 1 land/artillery/AA/commander
-    for (const d of ortho) {
-      for (let dist = 1; dist <= 2; dist++) {
+    // Commander: 1 tile (Hero: 2 tiles + diagonal 45 deg)
+    const maxDist = 1 + heroBonus;
+    for (const d of moveDirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
         const nc = unit.col + d.col * dist;
         const nr = unit.row + d.row * dist;
-        if (!isInBounds(nc, nr) || getTerrain(nc, nr) === 'sea') break;
+        if (!isInBounds(nc, nr)) break;
+        const t = getTerrain(nc, nr);
+        if (t === 'sea' || (t === 'river' && !hasBridgeAt(structures, nc, nr))) break;
+        if (hasWallAt(structures, nc, nr)) break;
         const occupant = getUnitAt(units, nc, nr);
         const path = supercoverLine(from, { col: nc, row: nr });
         if (!occupant) {
@@ -552,7 +633,57 @@ export function getMoveOptions(units: Unit[], unit: Unit): MoveOption[] {
             givesCheck: simulateMoveChecksEnemy(units, unit, nc, nr),
           });
         } else {
-          if (occupant.side !== unit.side && dist === 1) {
+          if (occupant.side !== unit.side) {
+            options.push({
+              col: nc,
+              row: nr,
+              kind: 'capture',
+              targetUnitId: occupant.id,
+              path,
+              hitsNfz: false,
+              givesCheck: simulateMoveChecksEnemy(units, unit, nc, nr),
+            });
+          } else if (
+            dist === 1 &&
+            occupant.type === 'engineer' &&
+            !getCargo(units, occupant.id)
+          ) {
+            options.push({
+              col: nc,
+              row: nr,
+              kind: 'stack',
+              targetUnitId: occupant.id,
+              path,
+              hitsNfz: false,
+              givesCheck: false,
+            });
+          }
+          break;
+        }
+      }
+    }
+  } else if (unit.type === 'engineer') {
+    // Engineer: 1-2 tiles (Hero: 1-3 + diagonal 45 deg), crosses DEEP_WATER
+    const maxDist = 2 + heroBonus;
+    for (const d of moveDirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
+        const nc = unit.col + d.col * dist;
+        const nr = unit.row + d.row * dist;
+        if (!isInBounds(nc, nr) || getTerrain(nc, nr) === 'sea') break;
+        if (hasWallAt(structures, nc, nr)) break;
+        const occupant = getUnitAt(units, nc, nr);
+        const path = supercoverLine(from, { col: nc, row: nr });
+        if (!occupant) {
+          options.push({
+            col: nc,
+            row: nr,
+            kind: 'move',
+            path,
+            hitsNfz: false,
+            givesCheck: simulateMoveChecksEnemy(units, unit, nc, nr),
+          });
+        } else {
+          if (occupant.side !== unit.side && dist <= 1 + heroBonus) {
             options.push({
               col: nc,
               row: nr,
@@ -583,41 +714,51 @@ export function getMoveOptions(units: Unit[], unit: Unit): MoveOption[] {
       }
     }
   } else if (unit.type === 'artillery' || unit.type === 'anti_air') {
-    for (const d of ortho) {
-      const nc = unit.col + d.col;
-      const nr = unit.row + d.row;
-      if (!isInBounds(nc, nr) || getTerrain(nc, nr) !== 'land') continue;
-      const occupant = getUnitAt(units, nc, nr);
-      const path = [{ col: nc, row: nr }];
-      if (!occupant) {
-        options.push({
-          col: nc,
-          row: nr,
-          kind: 'move',
-          path,
-          hitsNfz: false,
-          givesCheck: simulateMoveChecksEnemy(units, unit, nc, nr),
-        });
-      } else if (
-        occupant.side === unit.side &&
-        occupant.type === 'engineer' &&
-        !getCargo(units, occupant.id)
-      ) {
-        options.push({
-          col: nc,
-          row: nr,
-          kind: 'stack',
-          targetUnitId: occupant.id,
-          path,
-          hitsNfz: false,
-          givesCheck: false,
-        });
+    const maxDist = 1 + heroBonus;
+    for (const d of moveDirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
+        const nc = unit.col + d.col * dist;
+        const nr = unit.row + d.row * dist;
+        if (!isInBounds(nc, nr)) break;
+        const t = getTerrain(nc, nr);
+        if (t === 'sea' || (t === 'river' && !hasBridgeAt(structures, nc, nr))) break;
+        if (hasWallAt(structures, nc, nr)) break;
+        const occupant = getUnitAt(units, nc, nr);
+        const path = supercoverLine(from, { col: nc, row: nr });
+        if (!occupant) {
+          options.push({
+            col: nc,
+            row: nr,
+            kind: 'move',
+            path,
+            hitsNfz: false,
+            givesCheck: simulateMoveChecksEnemy(units, unit, nc, nr),
+          });
+        } else {
+          if (
+            occupant.side === unit.side &&
+            occupant.type === 'engineer' &&
+            !getCargo(units, occupant.id)
+          ) {
+            options.push({
+              col: nc,
+              row: nr,
+              kind: 'stack',
+              targetUnitId: occupant.id,
+              path,
+              hitsNfz: false,
+              givesCheck: false,
+            });
+          }
+          break;
+        }
       }
     }
   } else if (unit.type === 'warship') {
-    // Warship stays strictly in SEA (col 6)
+    // Warship stays strictly in SEA (col 6), max 2 tiles (Hero: 3 tiles)
+    const maxDist = 2 + heroBonus;
     for (const dr of [-1, 1]) {
-      for (let dist = 1; dist < BOARD_ROWS; dist++) {
+      for (let dist = 1; dist <= maxDist; dist++) {
         const nc = SEA_COL;
         const nr = unit.row + dr * dist;
         if (!isInBounds(nc, nr)) break;
@@ -649,9 +790,10 @@ export function getMoveOptions(units: Unit[], unit: Unit): MoveOption[] {
       }
     }
   } else if (unit.type === 'jet') {
-    // Jet: 8 directions up to 4 tiles, Supercover raycast collision check against NoFlyZone
+    // Jet: 8 directions up to 4 tiles (Stealth Hero: 5 tiles), Supercover raycast NFZ check
+    const maxDist = 4 + heroBonus;
     for (const d of allDirs) {
-      for (let dist = 1; dist <= 4; dist++) {
+      for (let dist = 1; dist <= maxDist; dist++) {
         const nc = unit.col + d.col * dist;
         const nr = unit.row + d.row * dist;
         if (!isInBounds(nc, nr)) break;
@@ -705,7 +847,11 @@ export function getMoveOptions(units: Unit[], unit: Unit): MoveOption[] {
   return options;
 }
 
-export function getAttackOptions(units: Unit[], unit: Unit): AttackOption[] {
+export function getAttackOptions(
+  units: Unit[],
+  unit: Unit,
+  structures: Structure[] = []
+): AttackOption[] {
   const attacks: AttackOption[] = [];
   if (unit.carriedBy !== null) return attacks;
 
@@ -715,43 +861,120 @@ export function getAttackOptions(units: Unit[], unit: Unit): AttackOption[] {
     { col: 0, row: 1 },
     { col: 0, row: -1 },
   ];
+  const allDirs: Coord[] = [
+    ...ortho,
+    { col: 1, row: 1 },
+    { col: 1, row: -1 },
+    { col: -1, row: 1 },
+    { col: -1, row: -1 },
+  ];
+  const atkDirs = unit.isHero ? allDirs : ortho;
+  const heroBonus = unit.isHero ? 1 : 0;
   const from = { col: unit.col, row: unit.row };
 
   if (unit.type === 'artillery') {
-    // Ranged attack strictly distance [2..4], shoots over at most 1 low obstacle
-    for (const d of ortho) {
-      for (let dist = 2; dist <= 4; dist++) {
+    // Ranged attack distance [2..4] (Hero: [2..5] + diagonal 45 deg), shoots over at most 1 low obstacle
+    const maxDist = 4 + heroBonus;
+    for (const d of atkDirs) {
+      for (let dist = 2; dist <= maxDist; dist++) {
         const nc = unit.col + d.col * dist;
         const nr = unit.row + d.row * dist;
         if (!isInBounds(nc, nr)) break;
-        if (countIntermediateObstacles(units, from, { col: nc, row: nr }) > 1) break;
+        if (countIntermediateObstacles(units, from, { col: nc, row: nr }, structures) > 1) break;
         const occupant = getUnitAt(units, nc, nr);
+        const struct = getStructureAt(structures, nc, nr);
         if (occupant && occupant.side !== unit.side) {
           attacks.push({
             col: nc,
             row: nr,
             targetUnitId: occupant.id,
+            targetStructureId: struct?.side !== unit.side ? struct?.id : undefined,
+            kind: 'ranged',
+          });
+        } else if (struct && struct.side !== unit.side && (struct.type === 'wall' || struct.type === 'bridge')) {
+          attacks.push({
+            col: nc,
+            row: nr,
+            targetStructureId: struct.id,
             kind: 'ranged',
           });
         }
       }
     }
   } else if (unit.type === 'warship') {
-    // Warship bombards coast/sea at range [1..3]
-    for (const d of ortho) {
-      for (let dist = 1; dist <= 3; dist++) {
+    // Warship bombards coast/sea at range [1..3] (Hero: [1..4] + diagonal 45 deg)
+    const maxDist = 3 + heroBonus;
+    for (const d of atkDirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
         const nc = unit.col + d.col * dist;
         const nr = unit.row + d.row * dist;
         if (!isInBounds(nc, nr)) break;
         const occupant = getUnitAt(units, nc, nr);
+        const struct = getStructureAt(structures, nc, nr);
         if (occupant && occupant.side !== unit.side) {
           attacks.push({
             col: nc,
             row: nr,
             targetUnitId: occupant.id,
+            targetStructureId: struct?.side !== unit.side ? struct?.id : undefined,
+            kind: 'ranged',
+          });
+        } else if (struct && struct.side !== unit.side && (struct.type === 'wall' || struct.type === 'bridge')) {
+          attacks.push({
+            col: nc,
+            row: nr,
+            targetStructureId: struct.id,
             kind: 'ranged',
           });
         }
+      }
+    }
+  } else if (unit.type === 'jet' && unit.carriedBy === null) {
+    // Authentic Cờ Tư Lệnh "Bỏ bom rồi rút lui" (stand-still airstrike along unblocked 8-dir Raycast)
+    const enemySide: Side = unit.side === 'player' ? 'enemy' : 'player';
+    const enemyNfz = getNoFlyZones(units, enemySide);
+    const maxDist = 4 + heroBonus;
+    for (const d of allDirs) {
+      for (let dist = 1; dist <= maxDist; dist++) {
+        const nc = unit.col + d.col * dist;
+        const nr = unit.row + d.row * dist;
+        if (!isInBounds(nc, nr)) break;
+        const path = supercoverLine(from, { col: nc, row: nr });
+        if (!unit.isStealth && pathIntersectsNfz(path, enemyNfz)) break;
+        const occupant = getUnitAt(units, nc, nr);
+        const struct = getStructureAt(structures, nc, nr);
+        if (occupant && occupant.side !== unit.side) {
+          attacks.push({
+            col: nc,
+            row: nr,
+            targetUnitId: occupant.id,
+            targetStructureId: struct?.side !== unit.side ? struct?.id : undefined,
+            kind: 'ranged',
+          });
+        } else if (struct && struct.side !== unit.side && (struct.type === 'wall' || struct.type === 'bridge')) {
+          attacks.push({
+            col: nc,
+            row: nr,
+            targetStructureId: struct.id,
+            kind: 'ranged',
+          });
+        }
+      }
+    }
+  } else if (unit.type === 'commander' || unit.type === 'engineer') {
+    // Melee units can demolish adjacent enemy walls/bridges
+    for (const d of atkDirs) {
+      const nc = unit.col + d.col;
+      const nr = unit.row + d.row;
+      if (!isInBounds(nc, nr)) continue;
+      const struct = getStructureAt(structures, nc, nr);
+      if (struct && struct.side !== unit.side && !getUnitAt(units, nc, nr) && (struct.type === 'wall' || struct.type === 'bridge')) {
+        attacks.push({
+          col: nc,
+          row: nr,
+          targetStructureId: struct.id,
+          kind: 'ranged',
+        });
       }
     }
   }
@@ -759,7 +982,11 @@ export function getAttackOptions(units: Unit[], unit: Unit): AttackOption[] {
   return attacks;
 }
 
-export function getUnstackCoords(units: Unit[], carrier: Unit): Coord[] {
+export function getUnstackCoords(
+  units: Unit[],
+  carrier: Unit,
+  structures: Structure[] = []
+): Coord[] {
   const dirs: Coord[] = [
     { col: 1, row: 0 },
     { col: -1, row: 0 },
@@ -772,6 +999,7 @@ export function getUnstackCoords(units: Unit[], carrier: Unit): Coord[] {
     const nr = carrier.row + d.row;
     if (!isInBounds(nc, nr)) continue;
     if (getTerrain(nc, nr) === 'sea') continue;
+    if (hasWallAt(structures, nc, nr)) continue;
     if (getUnitAt(units, nc, nr)) continue;
     results.push({ col: nc, row: nr });
   }

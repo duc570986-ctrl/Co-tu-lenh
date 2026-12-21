@@ -10,12 +10,15 @@ import {
   BookOpen,
   AlertTriangle,
   FastForward,
+  Hammer,
 } from 'lucide-react';
 import {
   GameMode,
   LastActionLog,
   Side,
   SkirmishOpponent,
+  STRUCTURE_META,
+  StructureType,
   TutorialStep,
   UNIT_META,
   Unit,
@@ -39,7 +42,11 @@ interface TacticalSidebarProps {
   isAiThinking: boolean;
   apLeft: number;
   maxAp: number;
+  scores: { player: number; enemy: number };
   threatMap: Map<string, Unit[]>;
+  buildMode: StructureType | null;
+  canOfferBuild: boolean;
+  onSelectBuildMode: (type: StructureType | null) => void;
   onSelectUnit: (unitId: string) => void;
   onEndTurn: () => void;
   onReset: () => void;
@@ -65,7 +72,11 @@ export const TacticalSidebar: React.FC<TacticalSidebarProps> = ({
   isAiThinking,
   apLeft,
   maxAp,
+  scores,
   threatMap,
+  buildMode,
+  canOfferBuild,
+  onSelectBuildMode,
   onSelectUnit,
   onEndTurn,
   onReset,
@@ -240,6 +251,14 @@ export const TacticalSidebar: React.FC<TacticalSidebarProps> = ({
                 </span>
               </div>
             </div>
+            <div className="flex items-center justify-between text-xs text-slate-400 border-t border-slate-800/80 pt-2">
+              <span>Điểm chiến lợi phẩm</span>
+              <span className="font-mono tabular-nums">
+                <strong className="text-sky-300">{scores.player}</strong>
+                <span className="mx-1.5 text-slate-600">·</span>
+                <strong className="text-rose-300">{scores.enemy}</strong>
+              </span>
+            </div>
 
             {/* Opponent Switch */}
             <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-900/70">
@@ -369,7 +388,11 @@ export const TacticalSidebar: React.FC<TacticalSidebarProps> = ({
                 </div>
                 <p className="mt-1 text-xs text-slate-400">
                   {selectedUnit.side === 'player' ? 'Quân Ta' : 'Quân Địch'} ·{' '}
-                  {selectedUnit.isStealth ? 'Anh hùng (Vô hiệu Radar AA)' : selectedMeta.roleVi}
+                  {selectedUnit.isStealth
+                    ? 'Anh hùng (Tầm 5 · Vô hiệu Radar AA)'
+                    : selectedUnit.isHero
+                    ? 'Anh hùng (+1 tầm · Đi/ăn chéo 45°)'
+                    : selectedMeta.roleVi}
                 </p>
               </div>
             </div>
@@ -411,6 +434,40 @@ export const TacticalSidebar: React.FC<TacticalSidebarProps> = ({
               </div>
             )}
 
+            {/* Engineer Fortification Build Controls */}
+            {canOfferBuild && (
+              <div className="border-t border-slate-800 pt-2.5 flex flex-col gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                  <Hammer className="w-3.5 h-3.5" />
+                  <span>Xây công sự (1 AP)</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['trench', 'wall', 'bridge'] as StructureType[]).map((st) => {
+                    const active = buildMode === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => onSelectBuildMode(active ? null : st)}
+                        className={`px-2 py-1.5 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-emerald-400 border-emerald-300 text-slate-950'
+                            : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-emerald-400/70'
+                        }`}
+                      >
+                        {STRUCTURE_META[st].shortVi}
+                      </button>
+                    );
+                  })}
+                </div>
+                {buildMode && (
+                  <p className="text-[11px] text-emerald-200/90 leading-snug">
+                    {STRUCTURE_META[buildMode].desc}
+                  </p>
+                )}
+              </div>
+            )}
+
             <dl className="flex flex-col gap-2 text-xs border-t border-slate-800 pt-2.5">
               <div>
                 <dt className="text-slate-500">Di chuyển</dt>
@@ -428,7 +485,9 @@ export const TacticalSidebar: React.FC<TacticalSidebarProps> = ({
                 <dt className="text-slate-500">Đặc tính</dt>
                 <dd className="text-sky-200 mt-0.5 leading-snug">
                   {selectedUnit.isStealth
-                    ? 'Bay xuyên qua mọi Vùng cấm bay mà không bị bắn rơi.'
+                    ? 'Bay tầm 5 ô xuyên qua mọi Vùng cấm bay mà không bị bắn rơi.'
+                    : selectedUnit.isHero
+                    ? 'Quân Anh Hùng: +1 tầm di chuyển/bắn và mở khóa đi/ăn chéo 45°.'
                     : selectedMeta.specialDesc}
                 </dd>
               </div>

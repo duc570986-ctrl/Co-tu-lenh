@@ -76,6 +76,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 interface VictoryModalProps {
   mode: GameMode;
   victory: boolean;
+  scores?: { player: number; enemy: number };
   onPlaySkirmish: () => void;
   onReplay: () => void;
 }
@@ -83,6 +84,7 @@ interface VictoryModalProps {
 export const VictoryModal: React.FC<VictoryModalProps> = ({
   mode,
   victory,
+  scores,
   onPlaySkirmish,
   onReplay,
 }) => {
@@ -109,6 +111,25 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               : 'Tư lệnh địch đã bị đánh bại. Chiến thuật hợp đồng tác chiến hoàn hảo!'
             : 'Tư lệnh ta đã thất thủ. Hãy thử lại và tận dụng vùng cấm bay để bảo vệ chỉ huy.'}
         </p>
+
+        {/* Final capture score breakdown in Skirmish */}
+        {mode === 'skirmish' && scores && (
+          <div className="my-5 py-3 px-4 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-around text-center">
+            <div>
+              <div className="text-[11px] text-slate-400">Điểm Quân Ta</div>
+              <div className="font-mono text-2xl font-bold text-sky-300 tabular-nums">
+                {scores.player}
+              </div>
+            </div>
+            <div className="h-8 w-px bg-slate-800" />
+            <div>
+              <div className="text-[11px] text-slate-400">Điểm Quân Địch</div>
+              <div className="font-mono text-2xl font-bold text-rose-300 tabular-nums">
+                {scores.enemy}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Stealth Jet preview in tutorial victory */}
         {victory && mode === 'tutorial' && (
@@ -228,7 +249,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
             <strong className="text-slate-200">Chết cụm (Stack Loss):</strong> Công binh bị tiêu diệt sẽ mất cả quân đang cõng. Riêng Tàu chiến chìm khi chở Máy bay thì Máy bay thoát hiểm nhưng mất lượt kế.
           </p>
           <p>
-            <strong className="text-slate-200">Anh hùng Tàng hình:</strong> Khi Máy bay chiếu trực tiếp Tư lệnh địch, nó thăng cấp <span className="font-mono text-cyan-300">STEALTH</span> và xuyên qua mọi NoFlyZone.
+            <strong className="text-slate-200">Quân Anh Hùng (★):</strong> Bất kỳ binh chủng nào chiếu trực tiếp Tư lệnh địch đều thăng cấp Anh Hùng (<span className="font-mono text-amber-300">+1 tầm hoạt động &amp; đi/ăn chéo 45°</span>). Riêng Máy bay hóa <span className="font-mono text-cyan-300">STEALTH</span> (tầm 5 ô) xuyên qua mọi NoFlyZone.
+          </p>
+          <p>
+            <strong className="text-slate-200">Điểm chiến lợi phẩm:</strong> Tư lệnh 100 · Máy bay 30 · Tàu chiến 25 · Pháo binh / Cao xạ 20 · Công binh 15 (<span className="font-mono text-amber-300">+10</span> nếu là quân Anh Hùng).
           </p>
         </div>
       </div>

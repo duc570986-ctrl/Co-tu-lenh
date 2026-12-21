@@ -10,6 +10,54 @@ export type UnitType =
 
 export type TerrainType = 'land' | 'river' | 'sea';
 
+export type StructureType = 'trench' | 'wall' | 'bridge';
+
+export interface Structure {
+  id: string;
+  type: StructureType;
+  side: Side;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+}
+
+export interface StructureMeta {
+  type: StructureType;
+  nameVi: string;
+  shortVi: string;
+  maxHp: number;
+  costAp: number;
+  desc: string;
+}
+
+export const STRUCTURE_META: Record<StructureType, StructureMeta> = {
+  trench: {
+    type: 'trench',
+    nameVi: 'Hầm hào',
+    shortVi: 'Hầm',
+    maxHp: 2,
+    costAp: 1,
+    desc: 'Xây trên đất liền: chắn đòn cho quân đứng bên trong (chịu 2 lần trúng đạn).',
+  },
+  wall: {
+    type: 'wall',
+    nameVi: 'Tường bao',
+    shortVi: 'Tường',
+    maxHp: 2,
+    costAp: 1,
+    desc: 'Xây ở ô đất trống kề cạnh: chặn di chuyển bộ binh & cản đường đạn Pháo binh.',
+  },
+  bridge: {
+    type: 'bridge',
+    nameVi: 'Cầu phao',
+    shortVi: 'Cầu',
+    maxHp: 2,
+    costAp: 1,
+    desc: 'Bắc qua ô sông sâu kề cạnh: giúp Pháo binh, Tư lệnh, Cao xạ tự đi qua sông.',
+  },
+};
+
 export type GameMode = 'tutorial' | 'skirmish';
 
 export type SkirmishOpponent = 'ai' | 'local';
@@ -44,6 +92,8 @@ export interface Unit {
   carriedBy: string | null;
   /** True once this Jet delivers a Check to the enemy Commander */
   isStealth: boolean;
+  /** True once ANY unit delivers a direct Check to the enemy Commander (+1 range & diagonal 45 deg) */
+  isHero: boolean;
   /** Remaining moves this turn */
   moveLeft: number;
   /** Remaining attacks this turn */
@@ -70,7 +120,8 @@ export interface MoveOption {
 export interface AttackOption {
   col: number;
   row: number;
-  targetUnitId: string;
+  targetUnitId?: string;
+  targetStructureId?: string;
   kind: 'ranged';
 }
 
@@ -128,6 +179,17 @@ export const SEA_COL = 6; // x = 6 (Label "G" - SEA)
 export const MAX_AP_PER_TURN = 3;
 export const COL_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
 
+/** Point values for captured units & Hero bonus (inspired by official Cờ Tư Lệnh scoring) */
+export const UNIT_POINTS: Record<UnitType, number> = {
+  commander: 100,
+  jet: 30,
+  warship: 25,
+  artillery: 20,
+  anti_air: 20,
+  engineer: 15,
+};
+export const HERO_BONUS_POINTS = 10;
+
 export const UNIT_META: Record<UnitType, UnitMeta> = {
   commander: {
     type: 'commander',
@@ -145,7 +207,7 @@ export const UNIT_META: Record<UnitType, UnitMeta> = {
     roleVi: 'Cầu phao & Cõng quân',
     moveDesc: 'Đi 1–2 ô (4 hướng), qua DEEP_WATER được',
     attackDesc: 'Cận chiến 1 ô (4 hướng)',
-    specialDesc: 'Cõng 1 quân bộ/pháo (Chết cụm nếu bị diệt)',
+    specialDesc: 'Cõng quân qua sông (Chết cụm nếu bị diệt) · Xây Hầm hào, Tường bao, Cầu phao (1 AP)',
   },
   artillery: {
     type: 'artillery',
@@ -170,9 +232,9 @@ export const UNIT_META: Record<UnitType, UnitMeta> = {
     nameVi: 'Tàu chiến',
     nameEn: 'Warship',
     roleVi: 'Bệ phóng trên biển',
-    moveDesc: 'Chỉ di chuyển dọc cột SEA (cột G)',
+    moveDesc: 'Di chuyển dọc cột SEA tối đa 2 ô (cột G)',
     attackDesc: 'Bắn vào bờ / biển tầm 1–3 ô (4 hướng)',
-    specialDesc: 'Chở tối đa 1 Máy bay (tàu chìm → máy bay mất lượt kế)',
+    specialDesc: 'Chở tối đa 1 Máy bay (tàu di chuyển thì máy bay không cất cánh cùng lượt)',
   },
   jet: {
     type: 'jet',
@@ -180,7 +242,7 @@ export const UNIT_META: Record<UnitType, UnitMeta> = {
     nameEn: 'Jet',
     roleVi: 'Đột kích đường không',
     moveDesc: 'Bay tối đa 4 ô (8 hướng), xuyên địa hình',
-    attackDesc: 'Đánh thẳng 8 hướng (tối đa 4 ô)',
-    specialDesc: 'Kiểm tra va chạm bằng Raycast; Chiếu Tư lệnh hóa Stealth',
+    attackDesc: 'Bỏ bom tại chỗ (tầm 4 ô, không cần hạ cánh) hoặc bay vào ăn quân',
+    specialDesc: 'Chiếu Tư lệnh → hóa Stealth Jet (tầm 5 ô, xuyên mọi NoFlyZone)',
   },
 };
