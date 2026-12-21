@@ -1,0 +1,259 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow Condensed", sans-serif;
+  --font-sans: "Plus Jakarta Sans", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #0b121c;
+    color: #f1f5f9;
+    overflow-x: hidden;
+  }
+}
+
+@keyframes nfz-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 0.34;
+  }
+}
+
+@keyframes river-flow {
+  0% {
+    background-position: 0px 0px;
+  }
+  100% {
+    background-position: 48px 0px;
+  }
+}
+
+@keyframes sea-drift {
+  0% {
+    background-position: 0px 0px;
+  }
+  100% {
+    background-position: 0px 48px;
+  }
+}
+
+@keyframes bubble-rise {
+  0% {
+    transform: translateY(6px) scale(0.7);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-16px) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes boom-ring {
+  0% {
+    transform: scale(0.25);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes hero-flash {
+  0% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(1.28);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(1.06);
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes banner-sweep {
+  0% {
+    transform: translateY(10px) scale(0.95);
+    opacity: 0;
+  }
+  15% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  85% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-8px) scale(1.02);
+    opacity: 0;
+  }
+}
+
+@keyframes shell-glow {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.9);
+    opacity: 0.95;
+  }
+}
+
+@keyframes screen-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-5px, 3px, 0);
+  }
+  40% {
+    transform: translate3d(5px, -3px, 0);
+  }
+  60% {
+    transform: translate3d(-3px, -2px, 0);
+  }
+  80% {
+    transform: translate3d(3px, 2px, 0);
+  }
+}
+
+@keyframes nfz-clear-wave {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes target-bob {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+}
+
+@keyframes stealth-shimmer {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.85))
+      drop-shadow(0 0 12px rgba(34, 211, 238, 0.35));
+  }
+  50% {
+    filter: drop-shadow(0 0 10px rgba(34, 211, 238, 1))
+      drop-shadow(0 0 20px rgba(6, 182, 212, 0.6));
+  }
+}
+
+.nfz-overlay {
+  background-color: rgba(220, 38, 38, 0.28);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+}
+
+.nfz-hit-border {
+  background-color: rgba(239, 68, 68, 0.42);
+  box-shadow: inset 0 0 0 2.5px #fca5a5, 0 0 12px rgba(239, 68, 68, 0.65);
+}
+
+.river-texture {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(56, 189, 248, 0.12) 0px,
+    rgba(56, 189, 248, 0.12) 10px,
+    transparent 10px,
+    transparent 24px
+  );
+  background-size: 48px 100%;
+  animation: river-flow 3.8s linear infinite;
+}
+
+.sea-texture {
+  background-image: repeating-linear-gradient(
+    180deg,
+    rgba(56, 189, 248, 0.1) 0px,
+    rgba(56, 189, 248, 0.1) 8px,
+    transparent 8px,
+    transparent 24px
+  );
+  background-size: 100% 48px;
+  animation: sea-drift 4.6s linear infinite;
+}
+
+.board-shake {
+  animation: screen-shake 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.hero-promote-anim {
+  animation: hero-flash 0.95s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.stealth-glow {
+  animation: stealth-shimmer 2.2s ease-in-out infinite;
+}
+
+.target-bob {
+  animation: target-bob 1.1s ease-in-out infinite;
+}
+
+.banner-sweep {
+  animation: banner-sweep 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes threat-pulse {
+  0%,
+  100% {
+    box-shadow: inset 0 0 0 2.5px rgba(249, 115, 22, 0.95),
+      0 0 12px rgba(239, 68, 68, 0.55);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2.5px rgba(239, 68, 68, 0.98),
+      0 0 20px rgba(239, 68, 68, 0.85);
+  }
+}
+
+.threat-pulse {
+  animation: threat-pulse 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nfz-overlay,
+  .river-texture,
+  .sea-texture,
+  .target-bob,
+  .stealth-glow,
+  .board-shake,
+  .hero-promote-anim,
+  .banner-sweep,
+  .threat-pulse {
+    animation: none !important;
+  }
+}

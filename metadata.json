@@ -1,0 +1,6 @@
+{
+  "name": "Cờ Tư Lệnh: Tactical Mini",
+  "description": "Prototype chiến thuật theo lượt trên lưới 7x8 với cơ chế Cõng quân qua sông, Phá vùng cấm bay, và Máy bay xuất kích hóa Tàng hình.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
